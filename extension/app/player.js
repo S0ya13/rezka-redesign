@@ -85,6 +85,15 @@
   vol.addEventListener('click', (e) => e.stopPropagation());
   const time = el('span', 'rz-ptime');
   const grow = el('span', 'rz-pgrow');
+  // YouTube-style switch: go to the next episode by itself (credits or the end); remembered in the site's localStorage
+  let autoNext = true; try { autoNext = localStorage.getItem('rz-autonext') !== '0'; } catch {}
+  const bAuto = btn('rz-pauto', '', '<span class="rz-psw"><i></i></span>', () => {
+    autoNext = !autoNext; try { localStorage.setItem('rz-autonext', autoNext ? '1' : '0'); } catch {}
+    if (!autoNext) hideNext();
+    paintAuto(); flash('next', null, autoNext ? 'Автопереход вкл' : 'Автопереход выкл');
+  });
+  const paintAuto = () => { const t = 'Автопереход к следующей серии: ' + (autoNext ? 'вкл' : 'выкл'); bAuto.setAttribute('aria-pressed', String(autoNext)); bAuto.setAttribute('aria-label', t); bAuto.title = t; };
+  paintAuto();
   const bCC = btn('rz-pcc', 'Субтитры', I.cc, () => { if (bCC.getAttribute('aria-disabled') === 'true') { flashTip(); return; } menu('cc'); });
   const ccTip = el('span', 'rz-ptipc', 'Для этой озвучки субтитров нет'); ccTip.hidden = true;
   const bGear = btn('', 'Качество, субтитры и скорость', I.gear, () => menu('all'));
@@ -99,7 +108,7 @@
   const skipBtn = el('button', 'rz-pbtn rz-o rz-pskip'); skipBtn.type = 'button'; skipBtn.hidden = true;
   const msg = el('div', 'rz-pmsg'); msg.hidden = true; msg.setAttribute('role', 'alert');
   const fsx = el('span', 'rz-pfsx', 'Esc — выйти из полноэкранного режима'); fsx.hidden = true;
-  bar.append(bPlay, bBack, bFwd, bNext, bVol, vol, time, grow, bCC, bGear, bQual, bPip, bTheater, bFull);
+  bar.append(bPlay, bBack, bFwd, bNext, bVol, vol, time, grow, bAuto, bCC, bGear, bQual, bPip, bTheater, bFull);
   ctl.append(seek, bar);
   ui.append(el('div', 'rz-pscrim'), el('div', 'rz-pscrim rz-ptop'), plate, big, spin, osd, ccTip, pop, skipBtn, nextCard, msg, fsx, ctl);
   holder.append(ui);
@@ -111,14 +120,18 @@
   const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : holder.requestFullscreen?.());
 
   // next episode, also across seasons (Rezka's own tabs are clicked, so its handlers do the loading)
-  let autoplay = 0;
+  let autoplay = 0, loaded = false;
+  // the new episode counts as started only once its own source has begun loading
+  document.addEventListener('loadstart', (e) => { if (e.target === video()) loaded = true; }, true);
+  // Rezka has its own switch at the very end; ours replaces it (its «finish» event is what starts it)
+  if (typeof window.PlayerjsEvents === 'function') { const pe = window.PlayerjsEvents; window.PlayerjsEvents = function (ev) { if (ev !== 'finish') return pe.apply(this, arguments); }; }
   const goNext = () => {
     const nx = nextEpisode(), cur = $('.b-simple_episode__item.active');
     hideNext();
     if (!nx) return;
     if (cur && nx.dataset.season_id !== cur.dataset.season_id) $(`.b-simple_season__item[data-tab_id="${nx.dataset.season_id}"]`)?.click();
     nx.click();
-    autoplay = Date.now();
+    autoplay = Date.now(); loaded = false;
   };
 
   // ---------- menus: quality (premium options left out), subtitles, speed ----------
@@ -449,7 +462,7 @@
     // Playerjs swaps sources and retries on its own: only a lasting error is shown
     errTimer = setTimeout(() => { const v = video(); if (v?.error && !api('playing')) showError(); }, 4000);
   }, true);
-  const onEnded = (e) => { if (e.target === video()) showNext(); };
+  const onEnded = (e) => { if (autoNext && e.target === video()) showNext(); };
   document.addEventListener('ended', onEnded, true);
 
   // ---------- picture in picture: the video and a copy of the subtitles in an always-on-top window ----------
@@ -511,25 +524,25 @@
     bCC.setAttribute('aria-disabled', String(!hasSubs));
     bCC.classList.toggle('rz-off', !hasSubs);
     bCC.classList.toggle('rz-act', hasSubs && subs().includes(clean(api('subtitle'))));
-    bNext.hidden = !nextEpisode();
+    bNext.hidden = !nextEpisode(); bAuto.hidden = !episodes().length;
     bTheater.classList.toggle('on', document.documentElement.classList.contains('rz-theater'));
     ui.classList.toggle('rz-playing', playing);
     ui.classList.toggle('rz-started', playing || t > 0);
     const v = video();
-    spin.hidden = !(playing && v && v.readyState < 3 && !v.paused);
+    spin.hidden = !(playing && v && v.readyState < 3 && !v.paused) && !$('#cdnplayer-preloader.loading');
     if (creditsAt >= 0 && t < creditsAt - 3) { creditsAt = darkFrom = -1; creditsOff = false; } // sought back, or the next episode began
-    if (creditsAt < 0 && playing && d && t > d - 240 && nextEpisode()) {
+    if (autoNext && creditsAt < 0 && playing && d && t > d - 240 && nextEpisode()) {
       if (t < darkFrom || !creditsFrame()) darkFrom = -1; else if (darkFrom < 0) darkFrom = t;
       if (darkFrom >= 0 && t - darkFrom >= 3) creditsAt = darkFrom;
     }
-    if (creditsAt >= 0 && playing && !creditsOff) showNext('Смотреть титры');
+    if (autoNext && creditsAt >= 0 && playing && !creditsOff) showNext('Смотреть титры');
     if (playing) { msg.hidden = true; if (t < d - 2 && creditsAt < 0) hideNext(); }
     loadSegs($('.b-simple_episode__item.active'));
     segNow = t > 0 ? segs.find((x) => t >= x.s - 1 && t < x.e - 1) : null;
     skipBtn.hidden = !segNow;
     if (segNow && skipBtn.textContent !== segNow.label) skipBtn.textContent = segNow.label;
-    // after a switch Playerjs reports the old episode's time for a while, so only the clock and «playing» are trusted
-    if (autoplay && Date.now() - autoplay < 15000) { if (playing) autoplay = 0; else if (d) api('play'); }
+    // after a switch Playerjs reports the old episode's state for a while, so the video element itself is asked
+    if (autoplay && Date.now() - autoplay < 15000) { if (loaded && v && !v.paused && v.readyState > 2) autoplay = 0; else if (loaded && v?.paused) api('play'); }
     holder.classList.toggle('rz-ui-on', !playing || ui.classList.contains('rz-awake'));
     const [head, sub] = plateText(), key = head + '|' + sub;
     if (key !== lastPlate) {

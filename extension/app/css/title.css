@@ -158,6 +158,9 @@ html.rz-title .rz-pmeta .b-post__support_holder:hover { color: var(--ink) !impor
 
 /* Theater: the player fills the tab width and height, the page still scrolls (Esc or T to leave) */
 html.rz-theater #rz-header { position: relative; top: 0; }
+/* scrolling back near the player pulls it into place, so the exact theater fit needs no aiming */
+html.rz-title.rz-theater { scroll-snap-type: y proximity; }
+html.rz-title.rz-theater #cdnplayer-container { scroll-snap-align: start; }
 html.rz-title.rz-theater #cdnplayer-container { width: 100vw !important; height: 100vh !important; aspect-ratio: auto; margin-left: calc(50% - 50vw) !important; border-radius: 0 !important; box-shadow: none !important; }
 
 /* ===================== Seasons: big numeral tabs ===================== */
