@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Rezka Redesign",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Rezka in a new skin: themes, liquid glass, full-width layout, theater mode, IMDb rating per episode.",
   "permissions": [
     "storage"
