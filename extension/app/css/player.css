@@ -70,6 +70,8 @@ html.rz-on #cdnplayer-container { position: relative; }
 .rz-ptime { margin-left: 10px; font: 900 20px/1 var(--disp); letter-spacing: .02em; white-space: nowrap; }
 .rz-ptime span { color: #9399B3; }
 .rz-pgrow { flex: 1; }
+/* narrow windows: the bar keeps every button reachable (the volume stays on ↑ ↓ and M) */
+@media (max-width: 1000px) { .rz-pvol { display: none; } .rz-ptime { margin-left: 4px; font-size: 17px; } .rz-pbar .rz-pb { width: 40px; height: 40px; } }
 /* autoplay switch: a small track with a knob that slides over (YouTube-like) */
 .rz-pb.rz-pauto { width: 52px; border-radius: 22px; }
 .rz-psw { position: relative; width: 34px; height: 14px; border-radius: 7px; background: rgba(245,245,240,.3); transition: background .2s var(--ease); }

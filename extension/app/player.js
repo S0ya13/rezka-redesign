@@ -115,8 +115,9 @@
 
   const episodes = () => [...document.querySelectorAll('.b-simple_episode__item:not(.disabled)')];
   const nextEpisode = () => { const all = episodes(), cur = $('.b-simple_episode__item.active'); const i = all.indexOf(cur); return i >= 0 ? all[i + 1] : null; };
-  const toggle = () => { closeMenu(); api(api('playing') ? 'pause' : 'play'); };
-  const skip = (s) => { const to = Math.max(0, Math.min((+api('duration') || 0) - 1, (+api('time') || 0) + s)); api('seek', to); return to; };
+  const toggle = () => { closeMenu(); autoplay = 0; api(api('playing') ? 'pause' : 'play'); }; // a user's own pause wins over the post-switch autoplay
+  // an unknown duration (new source still loading) must not clamp the target to 0:00
+  const skip = (s) => { const d = +api('duration') || 0; const to = Math.max(0, Math.min(d ? d - 1 : Infinity, (+api('time') || 0) + s)); api('seek', to); return to; };
   const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : holder.requestFullscreen?.());
 
   // next episode, also across seasons (Rezka's own tabs are clicked, so its handlers do the loading)
@@ -136,15 +137,17 @@
 
   // ---------- menus: quality (premium options left out), subtitles, speed ----------
   const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
-  const subs = () => (api('subtitles') || []).map(clean).filter(Boolean);
+  // labels with Playerjs's own track index: empty entries are left out without shifting the rest
+  const subTracks = () => (api('subtitles') || []).map((s, i) => [clean(s), i]).filter(([s]) => s);
+  const subs = () => subTracks().map(([s]) => s);
   const column = (title, items) => {
     const col = el('div', 'rz-pcol', `<h4>${title}</h4>`);
     for (const [label, on, act, dis] of items) {
-      const b = el('button', on ? 'on' : '', label); b.type = 'button';
+      const b = el('button', on ? 'on' : ''); b.textContent = label; b.type = 'button'; // labels come from the player config: text, never markup
       if (on) b.setAttribute('aria-pressed', 'true');
       if (dis) { b.disabled = true; b.className = 'dis'; }
       // the subtitles menu stays open (track and look are picked together), the others close on a pick
-      b.addEventListener('click', (e) => { e.stopPropagation(); act(); if (menuKind === 'cc') render(); else closeMenu(); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); act(); if (menuKind === 'cc') render(); else closeMenu(!e.detail); });
       col.append(b);
     }
     return col;
@@ -202,7 +205,7 @@
     cc: () => {
       const list = subs(), cur = clean(api('subtitle'));
       if (!list.length) return column('Субтитры', [['Нет субтитров', false, () => {}, true]]);
-      return column('Субтитры', [['Выключены', !list.includes(cur), () => api('subtitle', -1)], ...list.map((s, i) => [s, s === cur, () => api('subtitle', i)])]);
+      return column('Субтитры', [['Выключены', !list.includes(cur), () => api('subtitle', -1)], ...subTracks().map(([s, i]) => [s, s === cur, () => api('subtitle', i)])]);
     },
     sp: () => {
       const r = video()?.playbackRate || 1;
@@ -210,8 +213,9 @@
     },
   };
   let menuKind = null;
-  const closeMenu = () => {
-    if (pop.contains(document.activeElement)) ({ all: bGear, q: bQual, cc: bCC })[menuKind]?.focus({ preventScroll: true });
+  // keyboard users get focus back on the menu's button; after a mouse pick focus is let go, so Space stays play/pause
+  const closeMenu = (refocus = true) => {
+    if (pop.contains(document.activeElement)) { if (refocus) ({ all: bGear, q: bQual, cc: bCC })[menuKind]?.focus({ preventScroll: true }); else document.activeElement.blur(); }
     pop.classList.remove('rz-open'); pop.inert = true; menuKind = null;
     for (const b of [bCC, bGear, bQual]) b.classList.remove('on');
   };
@@ -249,9 +253,13 @@
     if (!(+api('duration'))) return;
     line.setPointerCapture(e.pointerId);
     const move = (ev) => line.style.setProperty('--p', seekAt(ev.clientX)[0]);
-    const up = (ev) => { line.removeEventListener('pointermove', move); line.removeEventListener('pointerup', up); api('seek', seekAt(ev.clientX)[1]); dragging = false; line.blur(); };
+    const end = (ev) => {
+      for (const [t, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) line.removeEventListener(t, f);
+      if (ev.type === 'pointerup') api('seek', seekAt(ev.clientX)[1]); // a cancelled drag (system gesture, lost capture) seeks nowhere
+      dragging = false; line.blur();
+    };
     dragging = true; move(e);
-    line.addEventListener('pointermove', move); line.addEventListener('pointerup', up);
+    line.addEventListener('pointermove', move); line.addEventListener('pointerup', end); line.addEventListener('pointercancel', end);
   });
   const tip = line.querySelector('.rz-ptip'), thumb = tip.querySelector('.rz-pthumb'), tipTime = tip.querySelector('b');
   line.addEventListener('pointerenter', () => { for (const u of new Set(thumbs.map((c) => c.url))) new Image().src = u; });
@@ -317,6 +325,8 @@
     if (menuKind) { closeMenu(); return; }
     toggle();
   });
+  // a click elsewhere on the page closes an open menu too (inside the player the click handler above does it)
+  document.addEventListener('pointerdown', (e) => { if (menuKind && !holder.contains(e.target)) closeMenu(false); }, true);
   ui.addEventListener('dblclick', (e) => { if (e.target === ui || e.target.classList.contains('rz-pscrim')) fullscreen(); });
 
   // ---------- panel visibility; subtitles move up while the panel is shown ----------
@@ -364,6 +374,7 @@
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""], #ps-overlay-wrap, .rz-modal')) return; // typing, Rezka's popups, our modals
     const k = e.code;
+    if (e.repeat && !k.startsWith('Arrow')) return; // a held Space / F / M acts once; held arrows keep seeking
     if (k === 'Space') {
       if (e.target.closest?.('button, a, [role="button"], [role="slider"]') || !onScreen()) return;
       e.preventDefault(); const was = api('playing'); toggle(); flash(was ? 'pause' : 'play');
@@ -402,6 +413,7 @@
     const row = el('div', 'rz-pbtns'); row.append(go, no); nextCard.append(row);
     nextCard.hidden = false; setAwake(true);
     countdown = setInterval(() => {
+      if (!api('playing') && !video()?.ended) return; // paused at the credits: the countdown waits too
       left -= 1;
       nextCard.querySelector('.rz-pring').style.setProperty('--k', (5 - left) / 5);
       nextCard.querySelector('.rz-pring b').textContent = String(Math.max(0, left));
@@ -471,7 +483,10 @@
   const pip = async () => {
     const v = video();
     if (pipVideo || !v || !window.documentPictureInPicture || documentPictureInPicture.window) return;
-    const w = await documentPictureInPicture.requestWindow({ width: 560, height: Math.round(560 * (v.videoHeight / v.videoWidth || 9 / 16)) });
+    let w;
+    try { w = await documentPictureInPicture.requestWindow({ width: 560, height: Math.round(560 * (v.videoHeight / v.videoWidth || 9 / 16)) }); }
+    catch (e) { console.warn('[rezka-redesign] picture-in-picture', e); return; } // refused (no user gesture, another window open)
+    if (pipVideo) { w.close(); return; } // a second call won the race
     const d = w.document, spot = document.createComment('rz-pip');
     const css = d.createElement('style');
     css.textContent = 'html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:pointer}'
@@ -491,7 +506,7 @@
     copy();
     d.addEventListener('click', toggle);
     d.addEventListener('keydown', (e) => {
-      if (e.code === 'Space') { e.preventDefault(); toggle(); } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') skip(e.code === 'ArrowLeft' ? -10 : 10);
+      if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) toggle(); } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') skip(e.code === 'ArrowLeft' ? -10 : 10);
     });
     d.addEventListener('ended', onEnded, true);
   };
@@ -505,7 +520,9 @@
     const sub = ep ? ep.querySelector('.rz-et b')?.textContent || '' : ($('.b-post__title h1')?.textContent || '').trim();
     return [head.filter(Boolean).join(' · '), sub];
   };
-  let lastPlate = '';
+  let lastPlate = '', lastEp = null, lastProbe = 0;
+  // the tick runs 4×/s: markup is rewritten only when it actually changes
+  const put = (node, html) => { if (node.rzHtml !== html) { node.rzHtml = html; node.innerHTML = html; } };
   const tick = () => {
     const t = +api('time') || 0, d = +api('duration') || 0, b = +api('buffered') || 0, playing = !!api('playing'), muted = !!api('muted');
     if (!dragging) line.style.setProperty('--p', d ? Math.min(1, t / d) : 0);
@@ -513,31 +530,36 @@
     line.setAttribute('aria-valuemax', String(Math.round(d)));
     line.setAttribute('aria-valuenow', String(Math.round(t)));
     line.setAttribute('aria-valuetext', d ? fmt(t) + ' из ' + fmt(d) : 'длительность неизвестна');
-    time.innerHTML = d ? `${fmt(t)} <span>/ ${fmt(d)}</span>` : '— <span>/ —</span>';
-    bPlay.innerHTML = playing ? I.pause : I.play;
+    put(time, d ? `${fmt(t)} <span>/ ${fmt(d)}</span>` : '— <span>/ —</span>');
+    put(bPlay, playing ? I.pause : I.play);
     bPlay.setAttribute('aria-label', playing ? 'Пауза' : 'Смотреть'); bPlay.title = playing ? 'Пауза (пробел)' : 'Смотреть (пробел)';
-    bVol.innerHTML = muted ? I.mute : I.vol;
+    put(bVol, muted ? I.mute : I.vol);
     bVol.setAttribute('aria-label', muted ? 'Включить звук (M)' : 'Выключить звук (M)');
     if (document.activeElement !== vol) vol.value = muted ? 0 : (+api('volume') || 0);
     bQual.textContent = clean(api('quality')).replace(/\s.*/, '') || '—';
-    const hasSubs = subs().length > 0;
+    const subList = subs(), hasSubs = subList.length > 0;
     bCC.setAttribute('aria-disabled', String(!hasSubs));
     bCC.classList.toggle('rz-off', !hasSubs);
-    bCC.classList.toggle('rz-act', hasSubs && subs().includes(clean(api('subtitle'))));
-    bNext.hidden = !nextEpisode(); bAuto.hidden = !episodes().length;
+    bCC.classList.toggle('rz-act', hasSubs && subList.includes(clean(api('subtitle'))));
+    const eps = episodes(), active = $('.b-simple_episode__item.active'), ai = eps.indexOf(active), nx = ai >= 0 ? eps[ai + 1] || null : null;
+    bNext.hidden = !nx; bAuto.hidden = !eps.length;
+    // another episode (ours, Rezka's or the user's pick): the credits state and any countdown belong to the old one
+    if (active !== lastEp) { if (lastEp) { hideNext(); creditsAt = darkFrom = -1; creditsOff = false; } lastEp = active; }
     bTheater.classList.toggle('on', document.documentElement.classList.contains('rz-theater'));
     ui.classList.toggle('rz-playing', playing);
     ui.classList.toggle('rz-started', playing || t > 0);
     const v = video();
     spin.hidden = !(playing && v && v.readyState < 3 && !v.paused) && !$('#cdnplayer-preloader.loading');
     if (creditsAt >= 0 && t < creditsAt - 3) { creditsAt = darkFrom = -1; creditsOff = false; } // sought back, or the next episode began
-    if (autoNext && creditsAt < 0 && playing && d && t > d - 240 && nextEpisode()) {
+    // the frame is read back from the GPU, so once a second is enough for a 3-second rule
+    if (autoNext && !autoplay && creditsAt < 0 && playing && d && t > d - 240 && nx && performance.now() - lastProbe >= 1000) { // !autoplay: right after a switch time and picture still belong to different episodes
+      lastProbe = performance.now();
       if (t < darkFrom || !creditsFrame()) darkFrom = -1; else if (darkFrom < 0) darkFrom = t;
       if (darkFrom >= 0 && t - darkFrom >= 3) creditsAt = darkFrom;
     }
     if (autoNext && creditsAt >= 0 && playing && !creditsOff) showNext('Смотреть титры');
     if (playing) { msg.hidden = true; if (t < d - 2 && creditsAt < 0) hideNext(); }
-    loadSegs($('.b-simple_episode__item.active'));
+    loadSegs(active);
     segNow = t > 0 ? segs.find((x) => t >= x.s - 1 && t < x.e - 1) : null;
     skipBtn.hidden = !segNow;
     if (segNow && skipBtn.textContent !== segNow.label) skipBtn.textContent = segNow.label;
