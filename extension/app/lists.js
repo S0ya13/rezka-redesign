@@ -108,7 +108,7 @@ const search = () => {
     return;
   }
   // filter by type, counts from the page; empty types stay visible but disabled
-  const kindOf = (it) => $('.cat', it)?.classList[1];
+  const kindOf = (it) => [...($('.cat', it)?.classList || [])].find((c) => KIND[c]);
   const kinds = [['Все', null], ['Фильмы', 'films'], ['Сериалы', 'series'], ['Мультфильмы', 'cartoons'], ['Аниме', 'animation']];
   const nav = h('nav', { class: 'rz-chips rz-kinds', 'aria-label': 'Тип' });
   const pick = (k) => {
@@ -166,7 +166,8 @@ const person = () => {
     const v = txt(r).replace(/[()]/g, ''), item = r.closest('.b-content__inline_item'), cat = r.closest('.cat');
     if (!v || !item) continue;
     $('.b-content__inline_item-link', item)?.append(h('span', { class: 'rz-kp' }, h('b', {}, v), h('small', {}, 'Кинопоиск')));
-    r.closest('.entity')?.replaceChildren(KIND[cat?.classList[1]] || '');
+    const kind = KIND[[...(cat?.classList || [])].find((c) => KIND[c])];
+    if (kind) r.closest('.entity')?.replaceChildren(kind); // an unknown type keeps Rezka's own label
   }
   // filmography: one tab per career section, Rezka's lists and «Показать все» stay as they are
   const parts = $$('.b-person__career');

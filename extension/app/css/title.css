@@ -107,6 +107,7 @@ html.rz-title .b-tt_popup__loader { display: block; width: 24px; height: 24px; m
 .b-person__popup_content td.v { color: var(--ink) !important; }
 .b-person__popup_content td.stats { padding-top: 12px; color: var(--ink2) !important; }
 .b-person__popup_content td.stats a { padding: 0 !important; background: none !important; color: var(--acc) !important; font-weight: 600; text-decoration: none !important; }
+html.t-light .b-person__popup_content td.stats a { color: var(--sig) !important; } /* --acc is a light-on-dark accent */
 .b-person__popup_content td.stats a:hover { text-decoration: underline !important; text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { html.rz-title .tooltipster-base { transition-property: opacity !important; transform: none !important; } }
 

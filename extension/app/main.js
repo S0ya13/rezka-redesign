@@ -13,7 +13,9 @@ export async function start() {
   await init();
   const name = pageModule();
   root.classList.add('rz-' + name);
-  try { await (await import(`./${name}.js`)).run(); } catch (e) { console.error('[rezka-redesign]', name, e); }
+  // a failed page module must not leave Rezka's content hidden by our page CSS: drop the page class and let
+  // loader.js show its «Не удалось перестроить страницу» card over Rezka's own page
+  try { await (await import(`./${name}.js`)).run(); } catch (e) { root.classList.remove('rz-' + name); throw e; }
   try { (await import('./modals.js')).run(); } catch (e) { console.error('[rezka-redesign] modals', e); }
   root.classList.add('rz-ready');
 }

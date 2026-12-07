@@ -16,7 +16,8 @@ export async function run() {
   const rate = (cls) => { const s = $('.b-post__info_rates.' + cls); return s && { v: txt($('.bold', s)), n: txt($('i', s)), href: $('a', s)?.getAttribute('href') }; };
   const imdb = rate('imdb'), kp = rate('kp');
   const viewers = $('.b-post__rating .num') && { v: txt($('.b-post__rating .num')), n: txt($('.b-post__rating .votes')) };
-  const title = txt($('.b-post__title h1')), orig = txt($('.b-post__origtitle')), status = txt($('.b-post__infolast'));
+  // an episode page's h1 is «Во все тяжкие 1 сезон 2 серия в озвучке TVShows»: the head keeps the show's name, the player plate says the rest
+  const title = txt($('.b-post__title h1')).replace(/\s+\d+\s+сезон\s+\d+\s+серия.*$/, ''), orig = txt($('.b-post__origtitle')), status = txt($('.b-post__infolast'));
   const poster = $('.b-sidecover a')?.href || $('.b-sidecover img')?.src;
   const isSeries = !!$('#simple-episodes-tabs, .b-simple_episode__item, .b-post__schedule');
 
@@ -74,8 +75,9 @@ export async function run() {
     ctaLabel.textContent = m ? `Продолжить · ${m[1]}×${m[2]}` : 'Продолжить';
   }).catch(() => {});
 
-  const theaterBtn = h('button', { class: 'rz-btn rz-o rz-theater-btn', type: 'button', 'aria-pressed': 'false', onclick: () => toggleTheater() },
-    h('span', { html: ICON.theater, style: 'display:grid' }), 'Кинотеатр', h('span', { class: 'rz-kbd' }, 'T'));
+  const hasPlayer = !!$('#cdnplayer-container'); // not there e.g. when the title is unavailable in the region
+  const theaterBtn = hasPlayer ? h('button', { class: 'rz-btn rz-o rz-theater-btn', type: 'button', 'aria-pressed': 'false', onclick: () => toggleTheater() },
+    h('span', { html: ICON.theater, style: 'display:grid' }), 'Кинотеатр', h('span', { class: 'rz-kbd' }, 'T')) : null;
 
   const listsCell = rows['Входит в списки'];
   const lists = listsCell ? $$('a', listsCell).map((a) => {
@@ -139,7 +141,8 @@ export async function run() {
   const hints = h('div', { class: 'rz-pmeta' },
     h('span', { class: 'rz-hints' }, h('span', { class: 'rz-kbd' }, 'T'), 'кинотеатр', h('span', { class: 'rz-kbd' }, '← →'), '±10 секунд', h('span', { class: 'rz-kbd' }, 'Esc'), 'выход'),
     support);
-  $('#cdnplayer-container')?.after(hints);
+  // no player: the hints have nothing to explain, but «Сообщить о проблеме» stays on the page (under the voices)
+  if (hasPlayer) $('#cdnplayer-container').after(hints); else if (support) watch.append(support);
   const omdbNote = h('span', { class: 'rz-omdb', hidden: true });
   const seasonsTabs = $('#simple-seasons-tabs') || $('#simple-episodes-tabs');
   seasonsTabs?.before(h('div', { class: 'rz-seh' }, h('h2', { class: 'rz-d rz-h2' }, 'Сезоны и серии'), omdbNote));
@@ -166,7 +169,8 @@ export async function run() {
         h('div', { class: 'rz-rev-list' }, $('#hd-comments-list'), $('#hd-comments-navigation')),
         h('aside', { class: 'rz-rev-form' }, h('h3', { class: 'rz-d' }, 'Ваш отзыв'), $('#comments-form')))));
 
-  const content = $('.b-container.b-content') || $('#player').closest('.b-content__columns');
+  const content = $('.b-container.b-content') || $('#player')?.closest('.b-content__columns');
+  if (!content) throw new Error('title: Rezka content container not found');
   content.before(h('div', { id: 'rz-title' }, field, main, billing, about, watch));
   content.after(lower);
 
@@ -185,7 +189,7 @@ export async function run() {
   // the poster starts inside the colour field: pull it up by the field's height
   if (posterImg) new ResizeObserver(() => { posterImg.style.marginTop = -(field.offsetHeight - 36) + 'px'; }).observe(field);
 
-  if ((await settings()).theaterDefault && $('#cdnplayer-container')) { root.classList.add('rz-theater'); theaterBtn.setAttribute('aria-pressed', 'true'); }
+  if (hasPlayer && (await settings()).theaterDefault) { root.classList.add('rz-theater'); theaterBtn.setAttribute('aria-pressed', 'true'); }
 
   // ---------- schedule: short season titles, «5×16» codes ----------
   const tidySchedule = () => {
@@ -221,28 +225,34 @@ function seriesBoard(note) {
     const key = `omdb:${imdbId}:${n}`;
     const hit = (await chrome.storage.local.get(key))[key];
     if (hit && Date.now() - hit.at < TTL) return hit.map;
-    if (failed) return {};
+    if (failed) return hit ? hit.map : {}; // an outdated rating beats none
     const data = await (await fetch(`https://www.omdbapi.com/?apikey=${encodeURIComponent(apiKey)}&i=${imdbId}&Season=${n}`)).json();
     if (data.Response !== 'True') {
       if (/key|limit/i.test(data.Error || '')) failed = /limit/i.test(data.Error) ? 'limit' : 'key';
       if (failed === 'key') chrome.storage.local.set({ omdbBad: apiKey }); // don't ask again with this key on every page
-      return {};
+      return hit ? hit.map : {};
     }
     const map = {};
     for (const ep of data.Episodes) if (ep.imdbRating !== 'N/A') map[ep.Episode] = ep.imdbRating;
-    await chrome.storage.local.set({ [key]: { at: Date.now(), map } });
+    await chrome.storage.local.set({ [key]: { at: Date.now(), map } }).catch(() => {}); // storage full: still show what was fetched
     return map;
   };
+  // seasons not visited for a week are only read back as outdated: drop them, so the local storage doesn't grow forever
+  chrome.storage.local.get(null).then((all) => {
+    const old = Object.keys(all).filter((k) => k.startsWith('omdb:') && Date.now() - (all[k]?.at || 0) > 4 * TTL);
+    if (old.length) chrome.storage.local.remove(old);
+  }).catch(() => {});
   const say = (text, action) => {
     note.hidden = false;
-    note.replaceChildren(text, action ? h('button', { class: 'rz-link', type: 'button', onclick: openSettings }, action) : null);
+    note.replaceChildren(text); // (replaceChildren would print a null argument as the text «null»)
+    if (action) note.append(h('button', { class: 'rz-link', type: 'button', onclick: openSettings }, action));
   };
 
   const paint = async () => {
     for (const s of $$('.b-simple_season__item:not([data-rz])')) {
       const n = $$(`#simple-episodes-list-${s.dataset.tab_id} .b-simple_episode__item`).length;
       s.dataset.rz = '1';
-      s.innerHTML = `<b>${s.dataset.tab_id}</b><span>${n ? n + ' ' + plural(n, 'серия', 'серии', 'серий') : ''}</span>`;
+      s.replaceChildren(h('b', {}, s.dataset.tab_id), h('span', {}, n ? n + ' ' + plural(n, 'серия', 'серии', 'серий') : ''));
       s.setAttribute('aria-label', `Сезон ${s.dataset.tab_id}`);
     }
     const items = $$('.b-simple_episode__item:not([data-rz])');

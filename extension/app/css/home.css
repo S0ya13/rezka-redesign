@@ -40,7 +40,7 @@ html.rz-home #main { padding-top: 0 !important; }
 .rz-arrow[disabled] { opacity: .35; cursor: default; background: none; color: var(--ink); }
 
 /* «Новинки» wall: Rezka's slider (hidden, still alive for its AJAX) mirrored as a grid with a big first tile */
-html.rz-home .b-newest_slider_wrapper { display: none !important; }
+html.rz-home.rz-wall-on .b-newest_slider_wrapper { display: none !important; }
 html.rz-on .rz-wall { grid-auto-flow: dense; }
 .rz-big { grid-column: span 2; grid-row: span 2; position: relative; display: flex; flex-direction: column; border-radius: 4px; overflow: hidden;
   background: var(--field); color: var(--on-sig) !important; text-decoration: none !important; min-height: 100%; }

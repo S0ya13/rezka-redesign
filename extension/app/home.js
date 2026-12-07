@@ -1,6 +1,6 @@
 // home.js — the home page (/ and /page/N/). Design: canvas «Темы · Главная» (T-Home).
 // Order: masthead «Сегодня» → «Новинки» wall → «Продолжить» → Rezka's tabs + grid → «Горячие обновления» board.
-import { $, $$, h, txt, parse, loggedIn, loadContinue, ICON } from './core.js';
+import { $, $$, h, txt, parse, loggedIn, loadContinue, ICON, root } from './core.js';
 
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const plural = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
@@ -184,6 +184,7 @@ export async function run() {
   const main = $('#main');
   const sliderWrap = $('.b-newest_slider_wrapper');
   const wall = newestWall();
+  if (wall) root.classList.add('rz-wall-on'); // Rezka's slider is hidden only once our wall stands in for it
   main?.prepend(masthead(today, yest, rows[0]));
   (sliderWrap || $('.b-container.b-content'))?.before(...[wall, rows.length ? contStrip(rows) : null].filter(Boolean));
 

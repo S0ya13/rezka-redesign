@@ -53,7 +53,7 @@ Episode ratings come from [OMDb](https://www.omdbapi.com/apikey.aspx). Get a fre
 ## Notes
 
 - The interface text is in Russian, like the site itself.
-- No analytics or tracking. The extension only talks to OMDb (if you add a key) and to TheIntroDB (for skip buttons).
+- No analytics or tracking. Besides HDrezka itself, the extension only talks to OMDb (if you add a key), TheIntroDB (for skip buttons) and Google Fonts (for the typeface).
 - If the site changes its markup, some parts may break until the extension is updated.
 
 ## License

@@ -1,8 +1,9 @@
 // core.js — shared by every page: helpers, themes, the light layer, header (nav, mega menu, search,
 // theme picker, profile menu), footer, hotkeys, card hover preview and our own settings dialog.
 
-export const $ = (s, r = document) => r.querySelector(s);
-export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+// a missing root (Rezka markup changed) gives "nothing found" instead of throwing
+export const $ = (s, r = document) => (r ? r.querySelector(s) : null);
+export const $$ = (s, r = document) => (r ? [...r.querySelectorAll(s)] : []);
 export const h = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -21,7 +22,8 @@ export const post = (url, body) => fetch(url, { method: 'POST', credentials: 'in
 export const root = document.documentElement;
 export const here = location.pathname;
 export const loggedIn = ($('#member_user_id')?.value || '0') !== '0';
-export const isTitle = !!$('.b-post__title') && !!$('.b-post__info') && !here.startsWith('/person/'); // person pages reuse Rezka's post markup
+// episode pages (/…/1-season/2-episode.html) have the player but no info table; person pages reuse Rezka's post markup without a player
+export const isTitle = !!$('.b-post__title') && (!!$('.b-post__info') || !!$('#cdnplayer-container')) && !here.startsWith('/person/');
 export const samePage = (href) => { try { return new URL(href, location.href).pathname === location.pathname; } catch { return false; } };
 
 const svg = (d, w = 22, extra = '') => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
@@ -197,6 +199,7 @@ const searchBox = () => {
   let timer, seq = 0;
   const run = () => {
     clearTimeout(timer);
+    const my = ++seq; // any newer input (even a shorter one) makes an answer still on its way stale
     const v = input.value.trim();
     if (v.length < 2) {
       const r = recent();
@@ -205,9 +208,10 @@ const searchBox = () => {
       return;
     }
     show([h('div', { class: 'rz-sug-skel' }), h('div', { class: 'rz-sug-skel', style: 'width:60%' }), h('div', { class: 'rz-sug-skel', style: 'width:75%' })]);
-    const my = ++seq;
     timer = setTimeout(async () => {
-      const doc = parse(await (await post('/engine/ajax/search.php', 'q=' + encodeURIComponent(v))).text());
+      let doc;
+      try { doc = parse(await (await post('/engine/ajax/search.php', 'q=' + encodeURIComponent(v))).text()); }
+      catch { if (my === seq) show([h('div', { class: 'rz-sug-empty' }, 'Поиск не отвечает. Проверьте интернет и попробуйте ещё раз.')]); return; }
       if (my !== seq) return;
       const rows = $$('.b-search__section_list li a', doc).map((a) => {
         const name = txt($('.enty', a)), rating = txt($('.rating', a));
@@ -234,7 +238,7 @@ const searchBox = () => {
       opts[i].classList.add('rz-sel'); opts[i].scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter' && i >= 0) { e.preventDefault(); opts[i].click(); location.href = opts[i].href; }
   });
-  document.addEventListener('click', (e) => { if (!form.contains(e.target)) { sugs.hidden = true; input.setAttribute('aria-expanded', 'false'); } });
+  document.addEventListener('click', (e) => { if (!form.contains(e.target)) { ++seq; sugs.hidden = true; input.setAttribute('aria-expanded', 'false'); } });
   return { form, input, sugs };
 };
 
@@ -354,6 +358,7 @@ const buildFooter = () => {
 
 // ===================== Theater (title page) =====================
 export const toggleTheater = (on = !root.classList.contains('rz-theater')) => {
+  if (on && !$('#cdnplayer-container')) return; // no player on this page (e.g. not available in the region)
   root.classList.toggle('rz-theater', on);
   $$('.rz-theater-btn').forEach((b) => b.setAttribute('aria-pressed', String(on)));
   // YouTube-style: the player fills the window but stays in the page, so you can scroll to episodes and comments
@@ -370,7 +375,8 @@ const hoverPreview = () => {
   const show = async (c) => {
     const id = c.dataset.id;
     if (!id || !(await settings()).preview) return;
-    if (!quick.has(id)) quick.set(id, post('/engine/ajax/quick_content.php', `id=${id}&is_touch=1`).then((r) => r.text()).then(parse).catch(() => null));
+    // a failed request is forgotten, so the next hover asks again
+    if (!quick.has(id)) quick.set(id, post('/engine/ajax/quick_content.php', `id=${id}&is_touch=1`).then((r) => r.text()).then(parse).catch(() => { quick.delete(id); return null; }));
     const doc = await quick.get(id);
     if (!doc || card !== c) return;
     const facts = h('dl', {});
@@ -378,8 +384,9 @@ const hoverPreview = () => {
     for (const b of $$('.b-content__bubble_text, .b-content__bubble_str', doc)) {
       const label = txt($('.label', b)).replace(/:$/, '');
       if (!label) { desc = txt(b); continue; }
-      $('.label', b).remove();
-      facts.append(h('dt', {}, label === 'Возрастное ограничение' ? 'Возраст' : label), h('dd', {}, txt(b)));
+      // the parsed answer is cached for the next hover: read the value without removing the label from it
+      const value = [...b.childNodes].filter((n) => !n.classList?.contains('label')).map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
+      facts.append(h('dt', {}, label === 'Возрастное ограничение' ? 'Возраст' : label), h('dd', {}, value));
     }
     const rating = txt($('.b-content__bubble_rating b', doc)), votes = txt($('.b-content__bubble_rating', doc)).match(/\(([\d\s]+)\)/)?.[1];
     const trailer = $('.trailer', c);
@@ -406,6 +413,8 @@ const hoverPreview = () => {
     timer = setTimeout(() => show(c), 450);
   });
   addEventListener('scroll', hide, { passive: true });
+  // the pointer left the window (toolbar, another app): no mouseover follows, so close here
+  document.documentElement.addEventListener('mouseleave', () => { clearTimeout(timer); hide(); });
 };
 
 // ===================== Boot =====================
@@ -418,12 +427,17 @@ export async function init() {
   // the light holds still while the page scrolls, so the GPU paints the content coming into view instead
   let still;
   addEventListener('scroll', () => { amb.classList.add('rz-still'); clearTimeout(still); still = setTimeout(() => amb.classList.remove('rz-still'), 300); }, { passive: true });
+  // and while a video plays: the blobs then only cost GPU time behind the picture
+  const playing = () => amb.classList.toggle('rz-paused', [...document.querySelectorAll('video')].some((v) => !v.paused && !v.ended));
+  for (const ev of ['play', 'pause', 'ended', 'emptied']) document.addEventListener(ev, playing, true);
   const { search } = buildHeader();
   buildFooter();
   hoverPreview();
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closePopups(); $('.rz-modal')?.close?.(); if (root.classList.contains('rz-theater')) toggleTheater(false); return; }
-    if (e.target.closest('input, textarea, select, [contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    // Esc closes the newest of our dialogs first; with none open it closes menus and leaves the theater
+    const modals = $$('.rz-modal:not(.rz-out)');
+    if (e.key === 'Escape') { if (modals.length) { modals.at(-1).close(); return; } closePopups(); if (root.classList.contains('rz-theater')) toggleTheater(false); return; }
+    if (modals.length || e.target.closest?.('input, textarea, select, [contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === '/') { e.preventDefault(); search.input.focus(); }
     else if (e.key === '?') { e.preventDefault(); showKeys(); }
     else if (isTitle && 'tTеЕ'.includes(e.key)) toggleTheater();
