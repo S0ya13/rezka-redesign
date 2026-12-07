@@ -21,7 +21,8 @@ It only restyles the site in your own browser. It does not host, download or unl
 
 **Player**
 - New controls, timeline thumbnails, quality and speed menus, subtitle size, colour and position.
-- Hotkeys: `Space` pause, `←` `→` ±10 seconds, `↑` `↓` volume, `M` mute, `F` fullscreen, `?` list of all hotkeys. A small plate shows what changed instead of the whole control bar.
+- Hotkeys: `Space` pause (hold it for 2× speed), `←` `→` ±10 seconds, `↑` `↓` volume, `S` skip intro or recap, `N` next episode, `M` mute, `F` fullscreen, `?` list of all hotkeys. A small plate shows what changed instead of the whole control bar.
+- The playback speed you pick is remembered for the next episodes.
 - "Skip recap" and "Skip intro" buttons, using community data from [TheIntroDB](https://theintrodb.org).
 - When the end credits start, a 5-second countdown to the next episode (also across seasons). An autoplay switch in the control bar turns this off.
 - Picture-in-picture with subtitles. In Chromium-based browsers it can open by itself when you switch tabs.

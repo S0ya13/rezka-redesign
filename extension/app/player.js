@@ -29,6 +29,7 @@
     theater: svg('<rect x="2.5" y="6" width="19" height="12" rx="2"/>'),
     pip: svg('<rect x="2.5" y="5" width="19" height="14" rx="2"/><rect x="12" y="11" width="7" height="5.5" rx="1" fill="currentColor" stroke="none"/>'),
     full: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+    fast: svg('<path d="M3.5 6v12l8.5-6zM12.5 6v12l8.5-6z"/>', 1),
     warn: svg('<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.3"/>', 0, 40),
     retry: svg('<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"/>', 0, 20),
   };
@@ -137,6 +138,8 @@
 
   // ---------- menus: quality (premium options left out), subtitles, speed ----------
   const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  // the chosen speed carries over to the next episode and the next visit (the tick puts it back on every new video)
+  let rate = 1; try { const r = +localStorage.getItem('rz-rate'); if (RATES.includes(r)) rate = r; } catch {}
   // labels with Playerjs's own track index: empty entries are left out without shifting the rest
   const subTracks = () => (api('subtitles') || []).map((s, i) => [clean(s), i]).filter(([s]) => s);
   const subs = () => subTracks().map(([s]) => s);
@@ -209,7 +212,7 @@
     },
     sp: () => {
       const r = video()?.playbackRate || 1;
-      return column('Скорость', RATES.map((x) => [String(x).replace('.', ',') + '×', x === r, () => { if (video()) video().playbackRate = x; }]));
+      return column('Скорость', RATES.map((x) => [String(x).replace('.', ',') + '×', x === r, () => { rate = x; try { localStorage.setItem('rz-rate', String(x)); } catch {} if (video()) video().playbackRate = x; }]));
     },
   };
   let menuKind = null;
@@ -339,9 +342,11 @@
   holder.addEventListener('mousemove', (e) => {
     const r = holder.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
     const edge = (x < 0.15 || x > 0.85) && e.clientY < r.bottom - ctl.offsetHeight; // the hidden bar takes no events, so test by position
-    if (edge && api('playing') && !menuKind) { clearTimeout(idle); setAwake(false); } else wake();
+    if (edge && started() && !menuKind) { clearTimeout(idle); setAwake(false); } else wake();
   });
-  holder.addEventListener('mouseleave', () => { if (api('playing') && !menuKind) setAwake(false); });
+  // once the video has started, a pause alone doesn't bring the panel: only the pointer over the picture does
+  const started = () => ui.classList.contains('rz-started');
+  holder.addEventListener('mouseleave', () => { if (started() && !menuKind) setAwake(false); });
   ui.addEventListener('focusin', wake);
 
   // «Смотреть / Продолжить» on the page asks us to start playback
@@ -350,15 +355,27 @@
   // hotkeys answer with a small plate that slides up from the bottom edge and back; the panel itself stays hidden
   let osdTimer;
   const [osdIcon, osdLine, osdText] = osd.children;
-  const flash = (icon, part, text = '') => {
+  const flash = (icon, part, text = '', ms = 900) => {
     if (osdIcon.dataset.k !== icon) { osdIcon.innerHTML = I[icon]; osdIcon.dataset.k = icon; }
     osdLine.hidden = part == null;
     if (part != null) osdLine.firstChild.style.transform = `scaleX(${Math.min(1, Math.max(0, part))})`;
     osdText.textContent = text;
     osd.classList.add('rz-show'); holder.classList.add('rz-osd-on');
     clearTimeout(osdTimer);
-    osdTimer = setTimeout(() => { osd.classList.remove('rz-show'); holder.classList.remove('rz-osd-on'); }, 900);
+    if (ms) osdTimer = setTimeout(unflash, ms); // 0: stays until unflash()
   };
+  const unflash = () => { clearTimeout(osdTimer); osd.classList.remove('rz-show'); holder.classList.remove('rz-osd-on'); };
+
+  // a held Space plays at 2× until it is let go (YouTube-style); a short press still pauses, on release
+  let holdTimer = null, holding = false;
+  const holdStart = () => { holdTimer = null; holding = true; const v = video(); if (v) v.playbackRate = 2; flash('fast', null, '2×', 0); };
+  const holdEnd = () => { holding = false; const v = video(); if (v) v.playbackRate = rate; unflash(); };
+  addEventListener('blur', () => { clearTimeout(holdTimer); holdTimer = null; if (holding) holdEnd(); });
+  document.addEventListener('keyup', (e) => {
+    if (e.code !== 'Space') return;
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; e.preventDefault(); toggle(); flash('pause'); }
+    else if (holding) { e.preventDefault(); holdEnd(); }
+  });
   const showVolume = () => {
     const v = api('muted') ? 0 : Math.round((+api('volume') || 0) * 100);
     flash(v ? 'vol' : 'mute', v / 100, v + '%');
@@ -368,17 +385,24 @@
     api('unmute'); api('volume', v); showVolume();
   };
 
-  // ---------- hotkeys: Space, ← → ↑ ↓, F, M (not while typing; Space/arrows only when the player is on screen) ----------
+  // ---------- hotkeys: Space, ← → ↑ ↓, F, M, S, N (not while typing; Space/arrows only when the player is on screen) ----------
   const onScreen = () => { const r = holder.getBoundingClientRect(); return r.bottom > innerHeight * 0.4 && r.top < innerHeight * 0.6; };
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""], #ps-overlay-wrap, .rz-modal')) return; // typing, Rezka's popups, our modals
     const k = e.code;
-    if (e.repeat && !k.startsWith('Arrow')) return; // a held Space / F / M acts once; held arrows keep seeking
+    if (e.repeat && !k.startsWith('Arrow')) { if (k === 'Space' && (holdTimer || holding)) e.preventDefault(); return; } // a held Space / F / M acts once (and doesn't scroll); held arrows keep seeking
     if (k === 'Space') {
       if (e.target.closest?.('button, a, [role="button"], [role="slider"]') || !onScreen()) return;
-      e.preventDefault(); const was = api('playing'); toggle(); flash(was ? 'pause' : 'play');
-      if (!was) { clearTimeout(idle); setAwake(false); } // the panel shown during the pause leaves with it
+      e.preventDefault();
+      if (api('playing')) { clearTimeout(holdTimer); holdTimer = setTimeout(holdStart, 300); return; } // tap or hold: decided on release
+      toggle(); flash('play'); clearTimeout(idle); setAwake(false); // the panel shown during the pause leaves with it
+    } else if (k === 'KeyS') {
+      if (!segNow) return; // only while «Пропустить заставку / пересказ» is on screen
+      e.preventDefault(); const done = /заставку/.test(segNow.label) ? 'Заставка пропущена' : 'Пересказ пропущен'; skipBtn.click(); flash('fwd', null, done);
+    } else if (k === 'KeyN') {
+      if (!nextEpisode()) return;
+      e.preventDefault(); flash('next', null, 'Следующая серия'); goNext();
     } else if (k === 'ArrowLeft' || k === 'ArrowRight') {
       if (!onScreen()) return;
       e.preventDefault(); const to = skip(k === 'ArrowLeft' ? -10 : 10), d = +api('duration') || 0;
@@ -548,6 +572,7 @@
     bTheater.classList.toggle('on', document.documentElement.classList.contains('rz-theater'));
     ui.classList.toggle('rz-playing', playing);
     ui.classList.toggle('rz-started', playing || t > 0);
+    const v0 = video(); if (v0 && !holding && v0.playbackRate !== rate) v0.playbackRate = rate; // Playerjs starts every new source at 1×
     const v = video();
     spin.hidden = !(playing && v && v.readyState < 3 && !v.paused) && !$('#cdnplayer-preloader.loading');
     if (creditsAt >= 0 && t < creditsAt - 3) { creditsAt = darkFrom = -1; creditsOff = false; } // sought back, or the next episode began
@@ -565,7 +590,7 @@
     if (segNow && skipBtn.textContent !== segNow.label) skipBtn.textContent = segNow.label;
     // after a switch Playerjs reports the old episode's state for a while, so the video element itself is asked
     if (autoplay && Date.now() - autoplay < 15000) { if (loaded && v && !v.paused && v.readyState > 2) autoplay = 0; else if (loaded && v?.paused) api('play'); }
-    holder.classList.toggle('rz-ui-on', !playing || ui.classList.contains('rz-awake'));
+    holder.classList.toggle('rz-ui-on', !(playing || t > 0) || ui.classList.contains('rz-awake'));
     const [head, sub] = plateText(), key = head + '|' + sub;
     if (key !== lastPlate) {
       lastPlate = key;
